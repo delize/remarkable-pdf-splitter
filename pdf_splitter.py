@@ -28,6 +28,10 @@ shutdown_requested = False
 recently_written: dict[str, float] = {}
 RECENTLY_WRITTEN_TTL = 10  # Seconds to ignore a file after we write it
 
+# PDF metadata marker to identify already-split files
+SPLIT_MARKER_KEY = "/RemarkableSplitter"
+SPLIT_MARKER_VALUE = "processed"
+
 # Configuration via environment variables
 INPUT_DIR = os.environ.get("INPUT_DIR", "/input")
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
@@ -47,6 +51,21 @@ logging.basicConfig(
     handlers=[logging.StreamHandler(sys.stdout)]
 )
 logger = logging.getLogger(__name__)
+
+
+def is_already_split(pdf_path: str) -> bool:
+    """
+    Check if a PDF has already been processed by this splitter.
+    Looks for our custom metadata marker in the PDF.
+    """
+    try:
+        reader = PdfReader(pdf_path)
+        metadata = reader.metadata
+        if metadata and SPLIT_MARKER_KEY in metadata:
+            return metadata[SPLIT_MARKER_KEY] == SPLIT_MARKER_VALUE
+        return False
+    except Exception:
+        return False
 
 
 def find_best_splits(image_path: str, target_page_height: int = 700,
@@ -205,6 +224,9 @@ def split_pdf(input_path: str, output_path: str) -> bool:
                         new_page.mediabox.upper_right = (pdf_width, top)
                         total_output_pages += 1
 
+            # Add metadata marker to identify this as a processed file
+            writer.add_metadata({SPLIT_MARKER_KEY: SPLIT_MARKER_VALUE})
+
             # Write output
             writer.write(output_path)
             logger.info(f"Created {output_path} with {total_output_pages} pages")
@@ -233,6 +255,11 @@ def process_pdf(pdf_path_str: str) -> None:
             del recently_written[abs_path]
 
     logger.info(f"Checking: {pdf_path.name}")
+
+    # Check if this PDF was already processed by us (has our metadata marker)
+    if is_already_split(str(pdf_path)):
+        logger.info(f"Skipping {pdf_path.name} - already split (has metadata marker)")
+        return
 
     if not should_split_pdf(str(pdf_path), MIN_ASPECT_RATIO):
         logger.info(f"Skipping {pdf_path.name} - not a tall PDF")
