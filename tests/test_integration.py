@@ -3,18 +3,14 @@ Integration tests for the PDF splitter service.
 """
 
 import os
-import sys
-import time
 import shutil
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
-from PIL import Image
-
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from pdf_splitter import process_pdf, process_existing_files, PDFHandler
+from pdf_splitter import PDFHandler, process_existing_files, process_pdf
 
 
 class TestProcessPdf:

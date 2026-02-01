@@ -2,9 +2,8 @@
 Pytest fixtures for PDF splitter tests.
 """
 
-import os
-import tempfile
 import shutil
+import tempfile
 from pathlib import Path
 
 import pytest

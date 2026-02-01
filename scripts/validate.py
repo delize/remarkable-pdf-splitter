@@ -12,10 +12,8 @@ Usage:
 """
 
 import argparse
-import os
 import sys
 import tempfile
-import shutil
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -24,7 +22,7 @@ from pypdf import PdfReader
 # Add parent directory to path
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from pdf_splitter import split_pdf, should_split_pdf, find_best_splits
+from pdf_splitter import find_best_splits, should_split_pdf, split_pdf
 
 
 class ValidationError(Exception):
@@ -174,7 +172,7 @@ def validate_split_pdf(verbose: bool = False) -> bool:
 
         # Create a tall PDF with 6 sections
         input_pdf = tmpdir / "input.pdf"
-        metadata = create_test_pdf(
+        _metadata = create_test_pdf(
             input_pdf,
             height=3000,
             width=400,
@@ -259,8 +257,8 @@ def validate_docker_build(verbose: bool = False) -> bool:
     except FileNotFoundError:
         print("  Docker build: SKIPPED (docker not available)")
         return True
-    except subprocess.TimeoutExpired:
-        raise ValidationError("Docker build timed out")
+    except subprocess.TimeoutExpired as e:
+        raise ValidationError("Docker build timed out") from e
 
 
 def validate_container_health(verbose: bool = False) -> bool:
@@ -315,10 +313,10 @@ def validate_container_health(verbose: bool = False) -> bool:
     except FileNotFoundError:
         print("  Container health: SKIPPED (docker not available)")
         return True
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as e:
         # Clean up
         subprocess.run(["docker", "compose", "down"], cwd=project_dir)
-        raise ValidationError("Container health check timed out")
+        raise ValidationError("Container health check timed out") from e
 
 
 def main():

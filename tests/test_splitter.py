@@ -2,13 +2,11 @@
 Unit tests for the PDF splitter core functions.
 """
 
-import os
 import sys
 from pathlib import Path
 
-import pytest
-from PIL import Image
 import numpy as np
+from PIL import Image
 
 # Add parent directory to path for imports
 sys.path.insert(0, str(Path(__file__).parent.parent))
@@ -80,8 +78,6 @@ class TestFindBestSplits:
     def test_respects_min_gap_height(self, temp_dir):
         """Should ignore gaps smaller than min_gap_height."""
         img_path = temp_dir / "small_gaps.png"
-        img = Image.new('L', (400, 500), 255)
-        draw = Image.new('L', (400, 500), 255)
 
         # Create image with only 10px gaps (below default 25px threshold)
         arr = np.full((500, 400), 255, dtype=np.uint8)
@@ -243,8 +239,8 @@ class TestEnvironmentConfiguration:
         """Verify default configuration values are sensible."""
         from pdf_splitter import (
             MIN_ASPECT_RATIO,
-            TARGET_PAGE_HEIGHT,
             MIN_GAP_HEIGHT,
+            TARGET_PAGE_HEIGHT,
             WHITESPACE_THRESHOLD,
         )
 

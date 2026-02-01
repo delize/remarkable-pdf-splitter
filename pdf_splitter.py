@@ -4,20 +4,21 @@ reMarkable PDF Splitter
 Watches for tall PDFs (typical reMarkable exports) and splits them at whitespace boundaries.
 """
 
-import os
-import sys
-import time
 import logging
+import os
 import shutil
 import signal
-from pathlib import Path
-from watchdog.observers import Observer
-from watchdog.events import FileSystemEventHandler
-from PIL import Image
-import numpy as np
-from pypdf import PdfReader, PdfWriter
 import subprocess
+import sys
 import tempfile
+import time
+from pathlib import Path
+
+import numpy as np
+from PIL import Image
+from pypdf import PdfReader, PdfWriter
+from watchdog.events import FileSystemEventHandler
+from watchdog.observers import Observer
 
 # Global flag for graceful shutdown
 shutdown_requested = False
@@ -43,27 +44,27 @@ logging.basicConfig(
 logger = logging.getLogger(__name__)
 
 
-def find_best_splits(image_path: str, target_page_height: int = 700, 
+def find_best_splits(image_path: str, target_page_height: int = 700,
                      min_gap: int = 25, whitespace_threshold: int = 248) -> tuple[list[int], int]:
     """
     Find split points that create roughly equal page heights, cutting at whitespace.
-    
+
     Returns:
         tuple: (list of y-coordinates to split at, total image height)
     """
     img = Image.open(image_path).convert('L')
     arr = np.array(img)
     height, width = arr.shape
-    
+
     # Calculate mean brightness for each row
     row_means = np.mean(arr, axis=1)
     is_white_row = row_means > whitespace_threshold
-    
+
     # Find all potential split points (centers of whitespace gaps)
     potential_splits = []
     in_gap = False
     gap_start = 0
-    
+
     for y in range(height):
         if is_white_row[y] and not in_gap:
             in_gap = True
@@ -76,17 +77,17 @@ def find_best_splits(image_path: str, target_page_height: int = 700,
                     'gap_size': gap_height
                 })
             in_gap = False
-    
+
     if not potential_splits:
         return [], height
-    
+
     # Greedily select splits to create ~target_page_height segments
     selected_splits = []
     last_split = 0
-    
+
     for split in potential_splits:
         distance_from_last = split['y'] - last_split
-        
+
         # If we've accumulated enough height, consider taking this split
         if distance_from_last >= target_page_height * 0.7:
             # Look ahead to see if there's a bigger gap soon
@@ -96,11 +97,11 @@ def find_best_splits(image_path: str, target_page_height: int = 700,
                     if future['gap_size'] > split['gap_size'] * 1.3:
                         better_option = future
                         break
-            
+
             chosen = better_option if better_option else split
             selected_splits.append(chosen['y'])
             last_split = chosen['y']
-    
+
     return selected_splits, height
 
 
@@ -125,14 +126,14 @@ def should_split_pdf(pdf_path: str, min_aspect_ratio: float = 2.0) -> bool:
 def split_pdf(input_path: str, output_path: str) -> bool:
     """
     Split a tall PDF into multiple pages based on whitespace detection.
-    
+
     Returns:
         bool: True if successful, False otherwise
     """
     try:
         reader = PdfReader(input_path)
         writer = PdfWriter()
-        
+
         with tempfile.TemporaryDirectory() as tmpdir:
             # Render PDF pages to images
             logger.info(f"Rendering {len(reader.pages)} pages to images...")
@@ -141,24 +142,24 @@ def split_pdf(input_path: str, output_path: str) -> bool:
                 check=True,
                 capture_output=True
             )
-            
+
             total_output_pages = 0
-            
+
             for page_num, page in enumerate(reader.pages):
                 img_path = f"{tmpdir}/page-{page_num + 1}.png"
-                
+
                 pdf_width = float(page.mediabox.width)
                 pdf_height = float(page.mediabox.height)
-                
+
                 if not os.path.exists(img_path):
                     logger.warning(f"Image not found for page {page_num + 1}, keeping original")
                     writer.add_page(page)
                     total_output_pages += 1
                     continue
-                
+
                 img = Image.open(img_path)
                 img_height = img.height
-                
+
                 # Check if this page needs splitting
                 aspect_ratio = pdf_height / pdf_width
                 if aspect_ratio <= MIN_ASPECT_RATIO:
@@ -166,17 +167,17 @@ def split_pdf(input_path: str, output_path: str) -> bool:
                     writer.add_page(page)
                     total_output_pages += 1
                     continue
-                
+
                 scale = pdf_height / img_height
                 splits, _ = find_best_splits(
-                    img_path, 
+                    img_path,
                     target_page_height=TARGET_PAGE_HEIGHT,
                     min_gap=MIN_GAP_HEIGHT,
                     whitespace_threshold=WHITESPACE_THRESHOLD
                 )
-                
+
                 logger.info(f"Page {page_num + 1}: {img_height}px tall, {len(splits)} splits found")
-                
+
                 if not splits:
                     writer.add_page(page)
                     total_output_pages += 1
@@ -184,26 +185,26 @@ def split_pdf(input_path: str, output_path: str) -> bool:
                     # Convert to PDF coordinates and create segments
                     pdf_splits = sorted([pdf_height - (y * scale) for y in splits], reverse=True)
                     boundaries = [pdf_height] + pdf_splits + [0]
-                    
+
                     for i in range(len(boundaries) - 1):
                         top = boundaries[i]
                         bottom = boundaries[i + 1]
                         segment_height = top - bottom
-                        
+
                         if segment_height < 30:  # Skip tiny segments
                             continue
-                        
+
                         new_page = writer.add_blank_page(pdf_width, segment_height)
                         new_page.merge_page(page)
                         new_page.mediabox.lower_left = (0, bottom)
                         new_page.mediabox.upper_right = (pdf_width, top)
                         total_output_pages += 1
-            
+
             # Write output
             writer.write(output_path)
             logger.info(f"Created {output_path} with {total_output_pages} pages")
             return True
-            
+
     except Exception as e:
         logger.error(f"Error splitting PDF {input_path}: {e}")
         return False
@@ -212,31 +213,31 @@ def split_pdf(input_path: str, output_path: str) -> bool:
 def process_pdf(pdf_path: str):
     """Process a single PDF file."""
     pdf_path = Path(pdf_path)
-    
+
     if not pdf_path.suffix.lower() == '.pdf':
         return
-    
+
     logger.info(f"Checking: {pdf_path.name}")
-    
+
     if not should_split_pdf(str(pdf_path), MIN_ASPECT_RATIO):
         logger.info(f"Skipping {pdf_path.name} - not a tall PDF")
         return
-    
+
     logger.info(f"Processing: {pdf_path.name}")
-    
+
     # Determine output path
     relative_path = pdf_path.relative_to(INPUT_DIR) if str(pdf_path).startswith(INPUT_DIR) else pdf_path.name
     output_path = Path(OUTPUT_DIR) / relative_path
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    
+
     # Use a temp file to avoid partial writes
     temp_output = output_path.with_suffix('.tmp.pdf')
-    
+
     if split_pdf(str(pdf_path), str(temp_output)):
         # Move temp to final location
         shutil.move(str(temp_output), str(output_path))
         logger.info(f"Successfully split: {pdf_path.name} -> {output_path}")
-        
+
         # Handle original file
         if DELETE_ORIGINAL and str(pdf_path) != str(output_path):
             pdf_path.unlink()
@@ -254,10 +255,10 @@ def process_pdf(pdf_path: str):
 
 class PDFHandler(FileSystemEventHandler):
     """Watchdog handler for new PDF files."""
-    
+
     def __init__(self):
         self.processing = set()
-    
+
     def on_created(self, event):
         if event.is_directory:
             return
@@ -265,14 +266,14 @@ class PDFHandler(FileSystemEventHandler):
             # Wait a bit for file to finish writing
             time.sleep(1)
             self._process_with_lock(event.src_path)
-    
+
     def on_modified(self, event):
         if event.is_directory:
             return
         if event.src_path.lower().endswith('.pdf'):
             time.sleep(1)
             self._process_with_lock(event.src_path)
-    
+
     def _process_with_lock(self, path):
         if path in self.processing:
             return
@@ -287,10 +288,10 @@ def process_existing_files():
     """Process any existing PDFs in the input directory."""
     logger.info(f"Scanning {INPUT_DIR} for existing PDFs...")
     input_path = Path(INPUT_DIR)
-    
+
     for pdf_file in input_path.rglob("*.pdf"):
         process_pdf(str(pdf_file))
-    
+
     for pdf_file in input_path.rglob("*.PDF"):
         process_pdf(str(pdf_file))
 
