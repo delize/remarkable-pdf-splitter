@@ -3,8 +3,7 @@
 
 services:
   pdf-splitter:
-    # Replace 'andrew' with the actual GitHub username/org
-    image: ghcr.io/andrew/remarkable-pdf-splitter:latest
+    image: ghcr.io/delize/remarkable-pdf-splitter:latest
     container_name: remarkable-pdf-splitter
     restart: unless-stopped
 
