@@ -23,6 +23,11 @@ from watchdog.observers import Observer
 # Global flag for graceful shutdown
 shutdown_requested = False
 
+# Track files we've recently written to avoid re-processing
+# Maps absolute path -> timestamp when written
+recently_written: dict[str, float] = {}
+RECENTLY_WRITTEN_TTL = 10  # Seconds to ignore a file after we write it
+
 # Configuration via environment variables
 INPUT_DIR = os.environ.get("INPUT_DIR", "/input")
 OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
@@ -212,10 +217,20 @@ def split_pdf(input_path: str, output_path: str) -> bool:
 
 def process_pdf(pdf_path_str: str) -> None:
     """Process a single PDF file."""
-    pdf_path = Path(pdf_path_str)
+    pdf_path = Path(pdf_path_str).resolve()
 
     if pdf_path.suffix.lower() != '.pdf':
         return
+
+    # Check if this file was recently written by us (avoid re-processing)
+    abs_path = str(pdf_path)
+    if abs_path in recently_written:
+        if time.time() - recently_written[abs_path] < RECENTLY_WRITTEN_TTL:
+            logger.debug(f"Skipping {pdf_path.name} - recently written by us")
+            return
+        else:
+            # TTL expired, remove from tracking
+            del recently_written[abs_path]
 
     logger.info(f"Checking: {pdf_path.name}")
 
@@ -231,26 +246,39 @@ def process_pdf(pdf_path_str: str) -> None:
         if str(pdf_path).startswith(INPUT_DIR)
         else pdf_path.name
     )
-    output_path = Path(OUTPUT_DIR) / relative_path
+    output_path = (Path(OUTPUT_DIR) / relative_path).resolve()
     output_path.parent.mkdir(parents=True, exist_ok=True)
+
+    # Check if input and output are the same file
+    same_file = pdf_path == output_path
 
     # Use a temp file to avoid partial writes
     temp_output = output_path.with_suffix('.tmp.pdf')
 
     if split_pdf(str(pdf_path), str(temp_output)):
+        # If same file, delete original before moving temp
+        if same_file:
+            pdf_path.unlink()
+            logger.info(f"Replacing original: {pdf_path.name}")
+
         # Move temp to final location
         shutil.move(str(temp_output), str(output_path))
+
+        # Mark as recently written to avoid re-processing
+        recently_written[str(output_path)] = time.time()
+
         logger.info(f"Successfully split: {pdf_path.name} -> {output_path}")
 
-        # Handle original file
-        if DELETE_ORIGINAL and str(pdf_path) != str(output_path):
-            pdf_path.unlink()
-            logger.info(f"Deleted original: {pdf_path}")
-        elif PROCESSED_DIR:
-            processed_path = Path(PROCESSED_DIR) / relative_path
-            processed_path.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(pdf_path), str(processed_path))
-            logger.info(f"Moved original to: {processed_path}")
+        # Handle original file (only if not same file)
+        if not same_file:
+            if DELETE_ORIGINAL:
+                pdf_path.unlink()
+                logger.info(f"Deleted original: {pdf_path}")
+            elif PROCESSED_DIR:
+                processed_path = Path(PROCESSED_DIR) / relative_path
+                processed_path.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(pdf_path), str(processed_path))
+                logger.info(f"Moved original to: {processed_path}")
     else:
         # Clean up temp file on failure
         if temp_output.exists():
@@ -348,8 +376,18 @@ def main():
     observer.start()
 
     try:
+        cleanup_counter = 0
         while not shutdown_requested:
             time.sleep(1)
+            # Periodically clean up expired entries from recently_written
+            cleanup_counter += 1
+            if cleanup_counter >= 30:  # Every 30 seconds
+                cleanup_counter = 0
+                now = time.time()
+                expired = [k for k, v in recently_written.items()
+                           if now - v > RECENTLY_WRITTEN_TTL]
+                for k in expired:
+                    del recently_written[k]
     except KeyboardInterrupt:
         pass
 
