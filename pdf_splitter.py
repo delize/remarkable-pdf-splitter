@@ -210,11 +210,11 @@ def split_pdf(input_path: str, output_path: str) -> bool:
         return False
 
 
-def process_pdf(pdf_path: str):
+def process_pdf(pdf_path_str: str) -> None:
     """Process a single PDF file."""
-    pdf_path = Path(pdf_path)
+    pdf_path = Path(pdf_path_str)
 
-    if not pdf_path.suffix.lower() == '.pdf':
+    if pdf_path.suffix.lower() != '.pdf':
         return
 
     logger.info(f"Checking: {pdf_path.name}")
@@ -226,7 +226,11 @@ def process_pdf(pdf_path: str):
     logger.info(f"Processing: {pdf_path.name}")
 
     # Determine output path
-    relative_path = pdf_path.relative_to(INPUT_DIR) if str(pdf_path).startswith(INPUT_DIR) else pdf_path.name
+    relative_path: Path | str = (
+        pdf_path.relative_to(INPUT_DIR)
+        if str(pdf_path).startswith(INPUT_DIR)
+        else pdf_path.name
+    )
     output_path = Path(OUTPUT_DIR) / relative_path
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
