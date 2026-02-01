@@ -28,6 +28,12 @@ shutdown_requested = False
 recently_written: dict[str, float] = {}
 RECENTLY_WRITTEN_TTL = 10  # Seconds to ignore a file after we write it
 
+# Track files that failed processing to avoid infinite retry loops
+# Maps absolute path -> (timestamp, failure count)
+failed_files: dict[str, tuple[float, int]] = {}
+FAILED_FILE_RETRY_DELAY = 300  # Wait 5 minutes before retrying a failed file
+MAX_FAILURES = 3  # After this many failures, skip until container restart
+
 # PDF metadata marker to identify already-split files
 SPLIT_MARKER_KEY = "/RemarkableSplitter"
 SPLIT_MARKER_VALUE = "processed"
@@ -254,6 +260,16 @@ def process_pdf(pdf_path_str: str) -> None:
             # TTL expired, remove from tracking
             del recently_written[abs_path]
 
+    # Check if this file has failed too many times
+    if abs_path in failed_files:
+        fail_time, fail_count = failed_files[abs_path]
+        if fail_count >= MAX_FAILURES:
+            logger.debug(f"Skipping {pdf_path.name} - exceeded max failures ({MAX_FAILURES})")
+            return
+        if time.time() - fail_time < FAILED_FILE_RETRY_DELAY:
+            logger.debug(f"Skipping {pdf_path.name} - waiting before retry (failed {fail_count}x)")
+            return
+
     logger.info(f"Checking: {pdf_path.name}")
 
     # Check if this PDF was already processed by us (has our metadata marker)
@@ -282,7 +298,13 @@ def process_pdf(pdf_path_str: str) -> None:
     # Use a temp file to avoid partial writes
     temp_output = output_path.with_suffix('.tmp.pdf')
 
-    if split_pdf(str(pdf_path), str(temp_output)):
+    try:
+        success = split_pdf(str(pdf_path), str(temp_output))
+    except Exception as e:
+        logger.error(f"Exception processing {pdf_path.name}: {e}")
+        success = False
+
+    if success:
         # If same file, delete original before moving temp
         if same_file:
             pdf_path.unlink()
@@ -296,6 +318,10 @@ def process_pdf(pdf_path_str: str) -> None:
 
         logger.info(f"Successfully split: {pdf_path.name} -> {output_path}")
 
+        # Clear any previous failure tracking on success
+        if abs_path in failed_files:
+            del failed_files[abs_path]
+
         # Handle original file (only if not same file)
         if not same_file:
             if DELETE_ORIGINAL:
@@ -307,6 +333,11 @@ def process_pdf(pdf_path_str: str) -> None:
                 shutil.move(str(pdf_path), str(processed_path))
                 logger.info(f"Moved original to: {processed_path}")
     else:
+        # Track failure for retry limiting
+        prev_count = failed_files.get(abs_path, (0, 0))[1]
+        failed_files[abs_path] = (time.time(), prev_count + 1)
+        logger.warning(f"Failed to process {pdf_path.name} (attempt {prev_count + 1}/{MAX_FAILURES})")
+
         # Clean up temp file on failure
         if temp_output.exists():
             temp_output.unlink()
