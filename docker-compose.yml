@@ -10,6 +10,10 @@ services:
     # Graceful shutdown timeout
     stop_grace_period: 10s
 
+    # Run as host user to fix volume permission issues
+    # Set UID/GID in .env or export before running: export UID=$(id -u) GID=$(id -g)
+    user: "${UID:-1000}:${GID:-1000}"
+
     volumes:
       # Input: where Scrybble outputs PDFs (read-only)
       - ${INPUT_DIR:-./input}:/input:ro
