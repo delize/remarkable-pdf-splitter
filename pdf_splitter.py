@@ -49,6 +49,15 @@ WHITESPACE_THRESHOLD = int(os.environ.get("WHITESPACE_THRESHOLD", "248"))  # 0-2
 WATCH_MODE = os.environ.get("WATCH_MODE", "true").lower() == "true"
 PROCESS_EXISTING = os.environ.get("PROCESS_EXISTING", "true").lower() == "true"
 DELETE_ORIGINAL = os.environ.get("DELETE_ORIGINAL", "false").lower() == "true"
+COMPRESSION = os.environ.get("COMPRESSION", "light").lower()  # none, light, medium, aggressive
+
+# Compression presets: maps preset name to target DPI
+COMPRESSION_PRESETS = {
+    "none": None,
+    "light": 200,
+    "medium": 150,
+    "aggressive": 100,
+}
 
 # Logging setup
 logging.basicConfig(
@@ -71,6 +80,80 @@ def is_already_split(pdf_path: str) -> bool:
             return metadata[SPLIT_MARKER_KEY] == SPLIT_MARKER_VALUE
         return False
     except Exception:
+        return False
+
+
+def compress_pdf(input_path: str, output_path: str, preset: str = "light") -> bool:
+    """
+    Compress a PDF using Ghostscript.
+
+    Presets:
+        - none: No compression (just copy)
+        - light: 200 DPI - minimal quality loss, good for OCR/Vision
+        - medium: 150 DPI - balanced size/quality
+        - aggressive: 100 DPI - smallest size, may affect OCR
+
+    Returns:
+        bool: True if successful, False otherwise
+    """
+    target_dpi = COMPRESSION_PRESETS.get(preset)
+
+    if target_dpi is None:
+        # No compression requested, just copy
+        if input_path != output_path:
+            shutil.copy2(input_path, output_path)
+        return True
+
+    try:
+        # Get original size for logging
+        original_size = os.path.getsize(input_path)
+
+        result = subprocess.run(
+            [
+                "gs",
+                "-sDEVICE=pdfwrite",
+                "-dCompatibilityLevel=1.4",
+                "-dPDFSETTINGS=/ebook",
+                "-dDownsampleColorImages=true",
+                f"-dColorImageResolution={target_dpi}",
+                "-dDownsampleGrayImages=true",
+                f"-dGrayImageResolution={target_dpi}",
+                "-dDownsampleMonoImages=true",
+                f"-dMonoImageResolution={target_dpi}",
+                "-dNOPAUSE",
+                "-dQUIET",
+                "-dBATCH",
+                f"-sOutputFile={output_path}",
+                input_path,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+
+        if result.returncode != 0:
+            logger.error(f"Ghostscript compression failed: {result.stderr}")
+            return False
+
+        # Log compression results
+        new_size = os.path.getsize(output_path)
+        reduction = (1 - new_size / original_size) * 100
+        logger.info(
+            f"Compressed: {original_size / 1024 / 1024:.1f}MB -> "
+            f"{new_size / 1024 / 1024:.1f}MB ({reduction:.0f}% reduction)"
+        )
+        return True
+
+    except subprocess.TimeoutExpired:
+        logger.error("Ghostscript compression timed out")
+        return False
+    except FileNotFoundError:
+        logger.warning("Ghostscript not installed, skipping compression")
+        if input_path != output_path:
+            shutil.copy2(input_path, output_path)
+        return True
+    except Exception as e:
+        logger.error(f"Compression error: {e}")
         return False
 
 
@@ -295,23 +378,38 @@ def process_pdf(pdf_path_str: str) -> None:
     # Check if input and output are the same file
     same_file = pdf_path == output_path
 
-    # Use a temp file to avoid partial writes
-    temp_output = output_path.with_suffix('.tmp.pdf')
+    # Use temp files to avoid partial writes
+    temp_split = output_path.with_suffix('.tmp.pdf')
+    temp_compressed = output_path.with_suffix('.compressed.pdf')
 
     try:
-        success = split_pdf(str(pdf_path), str(temp_output))
+        success = split_pdf(str(pdf_path), str(temp_split))
     except Exception as e:
         logger.error(f"Exception processing {pdf_path.name}: {e}")
         success = False
 
     if success:
+        # Apply compression if enabled
+        if COMPRESSION != "none":
+            logger.info(f"Compressing with '{COMPRESSION}' preset...")
+            if compress_pdf(str(temp_split), str(temp_compressed), COMPRESSION):
+                temp_split.unlink()
+                final_temp = temp_compressed
+            else:
+                logger.warning("Compression failed, using uncompressed output")
+                final_temp = temp_split
+                if temp_compressed.exists():
+                    temp_compressed.unlink()
+        else:
+            final_temp = temp_split
+
         # If same file, delete original before moving temp
         if same_file:
             pdf_path.unlink()
             logger.info(f"Replacing original: {pdf_path.name}")
 
         # Move temp to final location
-        shutil.move(str(temp_output), str(output_path))
+        shutil.move(str(final_temp), str(output_path))
 
         # Mark as recently written to avoid re-processing
         recently_written[str(output_path)] = time.time()
@@ -338,9 +436,11 @@ def process_pdf(pdf_path_str: str) -> None:
         failed_files[abs_path] = (time.time(), prev_count + 1)
         logger.warning(f"Failed to process {pdf_path.name} (attempt {prev_count + 1}/{MAX_FAILURES})")
 
-        # Clean up temp file on failure
-        if temp_output.exists():
-            temp_output.unlink()
+        # Clean up temp files on failure
+        if temp_split.exists():
+            temp_split.unlink()
+        if temp_compressed.exists():
+            temp_compressed.unlink()
 
 
 class PDFHandler(FileSystemEventHandler):
@@ -409,6 +509,7 @@ def main():
     logger.info(f"Min aspect ratio: {MIN_ASPECT_RATIO}")
     logger.info(f"Target page height: {TARGET_PAGE_HEIGHT}px")
     logger.info(f"Min gap height: {MIN_GAP_HEIGHT}px")
+    logger.info(f"Compression: {COMPRESSION} ({COMPRESSION_PRESETS.get(COMPRESSION, 'unknown')} DPI)")
     logger.info(f"Watch mode: {WATCH_MODE}")
     logger.info("=" * 50)
 

@@ -29,6 +29,9 @@ services:
       - MIN_GAP_HEIGHT=${MIN_GAP_HEIGHT:-25}
       - WHITESPACE_THRESHOLD=${WHITESPACE_THRESHOLD:-248}
 
+      # Compression: none, light (200dpi), medium (150dpi), aggressive (100dpi)
+      - COMPRESSION=${COMPRESSION:-light}
+
       # Operation mode
       - WATCH_MODE=${WATCH_MODE:-true}
       - PROCESS_EXISTING=${PROCESS_EXISTING:-true}

@@ -24,6 +24,7 @@ LABEL org.opencontainers.image.title="reMarkable PDF Splitter" \
 # Install runtime dependencies only
 RUN apt-get update && apt-get install -y --no-install-recommends \
     poppler-utils \
+    ghostscript \
     && rm -rf /var/lib/apt/lists/* \
     && apt-get clean
 
@@ -55,6 +56,7 @@ ENV INPUT_DIR=/input \
     WATCH_MODE=true \
     PROCESS_EXISTING=true \
     DELETE_ORIGINAL=false \
+    COMPRESSION=light \
     PYTHONUNBUFFERED=1
 
 # Health check - verify the process is running
