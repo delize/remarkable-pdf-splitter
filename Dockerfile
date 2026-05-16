@@ -59,9 +59,9 @@ ENV INPUT_DIR=/input \
     COMPRESSION=light \
     PYTHONUNBUFFERED=1
 
-# Health check - verify the process is running
+# Health check - verify the splitter is PID 1 (no procps dependency)
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD pgrep -f "python.*pdf_splitter.py" > /dev/null || exit 1
+    CMD grep -q pdf_splitter /proc/1/cmdline || exit 1
 
 # Run as non-root user
 USER appuser

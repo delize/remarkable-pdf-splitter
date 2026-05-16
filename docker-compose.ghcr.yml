@@ -36,7 +36,7 @@ services:
         max-file: "3"
 
     healthcheck:
-      test: ["CMD", "pgrep", "-f", "python.*pdf_splitter.py"]
+      test: ["CMD-SHELL", "grep -q pdf_splitter /proc/1/cmdline"]
       interval: 30s
       timeout: 10s
       retries: 3
